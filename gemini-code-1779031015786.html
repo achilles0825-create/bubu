@@ -1,0 +1,690 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Steam級槍戰 RPG - 帳號登入熔煉版</title>
+<style>
+    body { 
+        margin: 0; 
+        background: #0a0b10; 
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        min-height: 100vh;
+        overflow: hidden; 
+        font-family: "Microsoft JhengHei", Arial, sans-serif; 
+    }
+    
+    /* 登入註冊介面樣式 */
+    #auth-container {
+        background: #151726;
+        border: 2px solid #00ffcc;
+        box-shadow: 0 0 30px rgba(0, 255, 204, 0.2);
+        padding: 30px;
+        border-radius: 8px;
+        width: 320px;
+        text-align: center;
+        color: #fff;
+    }
+    #auth-container h2 {
+        color: #00ffcc;
+        margin-top: 0;
+        margin-bottom: 20px;
+        letter-spacing: 2px;
+    }
+    .input-group {
+        margin-bottom: 15px;
+        text-align: left;
+    }
+    .input-group label {
+        display: block;
+        font-size: 14px;
+        color: #8899af;
+        margin-bottom: 5px;
+    }
+    .input-group input {
+        width: 100%;
+        padding: 10px;
+        background: #1f2235;
+        border: 1px solid #3d425f;
+        border-radius: 4px;
+        color: #fff;
+        box-sizing: border-box;
+    }
+    .input-group input:focus {
+        border-color: #00ffcc;
+        outline: none;
+    }
+    .btn-submit {
+        width: 100%;
+        padding: 12px;
+        background: #00ffcc;
+        border: none;
+        color: #0a0b10;
+        font-weight: bold;
+        font-size: 16px;
+        border-radius: 4px;
+        cursor: pointer;
+        margin-top: 10px;
+        transition: 0.2s;
+    }
+    .btn-submit:hover {
+        background: #00ccaa;
+        box-shadow: 0 0 10px rgba(0, 255, 204, 0.4);
+    }
+    .auth-switch {
+        margin-top: 15px;
+        font-size: 13px;
+        color: #aaa;
+    }
+    .auth-switch span {
+        color: #00ffcc;
+        cursor: pointer;
+        text-decoration: underline;
+    }
+    
+    /* 遊戲畫布預設隱藏 */
+    canvas { 
+        display: none; 
+        background: #11121c; 
+        box-shadow: 0 0 30px rgba(0, 255, 204, 0.15);
+        border: 2px solid #222533;
+        cursor: crosshair; 
+    }
+</style>
+</head>
+<body>
+
+<div id="auth-container">
+    <h2 id="auth-title">特工簽到中心</h2>
+    <div class="input-group">
+        <label>特工代號 (帳號)</label>
+        <input type="text" id="auth-username" placeholder="請輸入帳號...">
+    </div>
+    <div class="input-group">
+        <label>安全密鑰 (密碼)</label>
+        <input type="password" id="auth-password" placeholder="請輸入密碼...">
+    </div>
+    <button class="btn-submit" id="btn-auth" onclick="handleAuth()">執行登入進駐</button>
+    <div class="auth-switch" id="auth-switch-text">
+        新來的特工？ <span onclick="toggleAuthMode(true)">前往註冊帳籍</span>
+    </div>
+</div>
+
+<canvas id="game" width="800" height="1000"></canvas>
+
+<script>
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+
+// ===== 帳號管理變數 =====
+let currentUser = ""; // 當前登入的帳號名
+let isRegisterMode = false; // 是否為註冊模式
+
+// ===== 玩家與遊戲狀態 =====
+let player = { x:380, y:900, width:40, height:40, health:100, maxHealth:100, invincible:0 };
+let bullets = [], enemies = [], drops = [], inventory = [];
+let particles = []; 
+let keys = {}, mouse = { x:0, y:0 };
+let shooting = false, score = 0, killCount = 0, money = 0, scrap = 0; 
+
+// 武器系統
+let weapon = "pistol";
+let weaponLevel = { pistol:1, shotgun:1, machinegun:1, laser:1, rocket:1, railgun:1 };
+let lastShot = 0;
+
+let shopOpen = false, showUI = false;
+let boss = null;
+let bossSpawnScore = 0, lastEnemySpawn = 0; 
+let gameOver = false, respawnCountdown = 0;
+let saveNoticeTimer = 0;
+
+// ===== 裝備 =====
+let gear = { helmet:null, armor:null, boots:null, chip:null };
+let shopUpgrades = { extraArmor: 0, extraSpeed: 0, doubleBullet: false, tracking: false };
+let equipment = { armor:0, speed:5, doubleBullet:false, tracking:false };
+const MAX_INVENTORY = 6; 
+
+// ==============================
+// 🔓 註冊與登入核心邏輯
+// ==============================
+function toggleAuthMode(toRegister) {
+    isRegisterMode = toRegister;
+    const title = document.getElementById("auth-title");
+    const btn = document.getElementById("btn-auth");
+    const switchText = document.getElementById("auth-switch-text");
+    
+    if (toRegister) {
+        title.innerText = "新特工建檔註冊";
+        btn.innerText = "完成註冊並登入";
+        switchText.innerHTML = "已有內政部帳籍？ <span onclick='toggleAuthMode(false)'>切換回登入</span>";
+    } else {
+        title.innerText = "特工簽到中心";
+        btn.innerText = "執行登入進駐";
+        switchText.innerHTML = "新來的特工？ <span onclick='toggleAuthMode(true)'>前往註冊帳籍</span>";
+    }
+}
+
+function handleAuth() {
+    const user = document.getElementById("auth-username").value.trim();
+    const pass = document.getElementById("auth-password").value.trim();
+    
+    if (!user || !pass) {
+        alert("代號與密鑰欄位不得為空！");
+        return;
+    }
+    
+    // 讀取本地所有的使用者帳密庫
+    let userDatabase = JSON.parse(localStorage.getItem("gameUserDB_v3")) || {};
+    
+    if (isRegisterMode) {
+        // 註冊模式
+        if (userDatabase[user]) {
+            alert("該特工代號已被註冊使用，請更換代號。");
+            return;
+        }
+        // 寫入新使用者
+        userDatabase[user] = pass;
+        localStorage.setItem("gameUserDB_v3", JSON.stringify(userDatabase));
+        alert("特工資料建檔成功！即將進入戰區。");
+    } else {
+        // 登入模式
+        if (!userDatabase[user] || userDatabase[user] !== pass) {
+            alert("特工認證失敗：代號不存在或密鑰錯誤！");
+            return;
+        }
+    }
+    
+    // 驗證成功，進入遊戲
+    currentUser = user;
+    document.getElementById("auth-container").style.display = "none";
+    canvas.style.display = "block";
+    
+    // 載入該使用者的獨立存檔並啟動遊戲
+    loadGame();
+    requestAnimationFrame(update);
+}
+
+// ==============================
+// 💾 帳號綁定型存檔系統
+// ==============================
+function saveGame(showNotice = false){
+    if (!currentUser) return;
+    // 存檔 Key 值加上使用者名稱做唯一識別
+    let saveKey = "rpgSaveHex_user_" + currentUser;
+    localStorage.setItem(saveKey, JSON.stringify({ money, scrap, weaponLevel, gear, inventory, shopUpgrades }));
+    
+    if(showNotice) {
+        saveNoticeTimer = 90; 
+    }
+}
+
+function loadGame(){
+    if (!currentUser) return;
+    let saveKey = "rpgSaveHex_user_" + currentUser;
+    let d = JSON.parse(localStorage.getItem(saveKey));
+    if(d){
+        money = d.money || 0;
+        scrap = d.scrap || 0;
+        weaponLevel = d.weaponLevel || weaponLevel;
+        gear = d.gear || gear;
+        inventory = d.inventory || [];
+        shopUpgrades = d.shopUpgrades || shopUpgrades;
+    } else {
+        // 全新帳號，重設為初始狀態
+        money = 0; scrap = 0; inventory = [];
+        weaponLevel = { pistol:1, shotgun:1, machinegun:1, laser:1, rocket:1, railgun:1 };
+        gear = { helmet:null, armor:null, boots:null, chip:null };
+        shopUpgrades = { extraArmor: 0, extraSpeed: 0, doubleBullet: false, tracking: false };
+    }
+    applyStats();
+}
+
+// 每 10 秒自動存檔
+setInterval(() => { saveGame(false); }, 10000);
+
+function hardResetGame() {
+    if(confirm(`確定要完全重製特工 [${currentUser}] 的存檔嗎？`)) {
+        let saveKey = "rpgSaveHex_user_" + currentUser;
+        localStorage.removeItem(saveKey);
+        resetGame();
+        loadGame();
+    }
+}
+
+// 登出功能
+function logoutGame() {
+    if(confirm("確定要登出並返回簽到中心嗎？（系統將自動保存目前進度）")) {
+        saveGame(false);
+        currentUser = "";
+        canvas.style.display = "none";
+        document.getElementById("auth-container").style.display = "block";
+        document.getElementById("auth-username").value = "";
+        document.getElementById("auth-password").value = "";
+        toggleAuthMode(false);
+    }
+}
+
+// ===== 遊戲控制監聽 =====
+document.addEventListener("keydown", e => {
+    if (!currentUser) return; // 未登入前不響應遊戲按鍵
+    
+    keys[e.code] = true;
+    if(e.code === "KeyB") { shopOpen = !shopOpen; if(shopOpen) showUI = false; }
+    if(e.code === "KeyI") { showUI = !showUI; if(showUI) shopOpen = false; }
+    if(e.code === "KeyK") { saveGame(true); }
+
+    if(!shopOpen && !showUI){
+        if(e.code === "Digit1") weapon = "pistol";
+        if(e.code === "Digit2") weapon = "shotgun";
+        if(e.code === "Digit3") weapon = "machinegun";
+        if(e.code === "Digit4") weapon = "laser";
+        if(e.code === "Digit5") weapon = "rocket";
+        if(e.code === "Digit6") weapon = "railgun";
+    }
+
+    if(showUI){
+        let index = -1;
+        if(e.code === "Digit1") index = 0;
+        if(e.code === "Digit2") index = 1;
+        if(e.code === "Digit3") index = 2;
+        if(e.code === "Digit4") index = 3;
+        if(e.code === "Digit5") index = 4;
+        if(e.code === "Digit6") index = 5;
+        
+        if(index !== -1 && inventory[index]) { 
+            if(e.shiftKey) meltItem(index); else equipItem(index); 
+        }
+        if(e.code === "KeyR") craftItem();
+    }
+});
+document.addEventListener("keyup", e => keys[e.code] = false);
+
+canvas.addEventListener("mousemove", e => {
+    const rect = canvas.getBoundingClientRect();
+    mouse.x = e.clientX - rect.left;
+    mouse.y = e.clientY - rect.top;
+});
+canvas.addEventListener("mousedown", () => shooting = true);
+canvas.addEventListener("mouseup", () => shooting = false);
+
+canvas.addEventListener("click", e => { 
+    const rect = canvas.getBoundingClientRect();
+    let mx = e.clientX - rect.left, my = e.clientY - rect.top;
+    
+    // 按鈕點擊判定
+    if(mx > 690 && mx < 790 && my > 20 && my < 55) { hardResetGame(); return; }
+    if(mx > 580 && mx < 680 && my > 20 && my < 55) { saveGame(true); return; }
+    if(mx > 470 && mx < 570 && my > 20 && my < 55) { logoutGame(); return; } // 新增登出按鈕
+
+    if(shopOpen) handleShopClick(e); 
+});
+
+// ===== 以下為核心戰鬥與渲染邏輯 (維持不變並適配新UI) =====
+function spawnExplosion(x, y, color, count, size) {
+    for (let i = 0; i < count; i++) {
+        let angle = Math.random() * Math.PI * 2;
+        let speed = Math.random() * 4 + 2;
+        particles.push({ x, y, vx: Math.cos(angle)*speed, vy: Math.sin(angle)*speed, life: Math.random()*20+10, size: Math.random()*size+2, color });
+    }
+}
+
+function canShoot(rate){
+    let now = Date.now(); if(now - lastShot > rate){ lastShot = now; return true; } return false;
+}
+
+function shoot(){
+    let cx = player.x + 20, cy = player.y + 20;
+    let dx = mouse.x - cx, dy = mouse.y - cy;
+    let len = Math.sqrt(dx*dx + dy*dy) || 1;
+    let vx = dx / len, vy = dy / len;
+    let multi = equipment.doubleBullet ? 2 : 1;
+
+    for(let m = 0; m < multi; m++){
+        let offset = (m === 1) ? 12 : 0; 
+        if(weapon === "pistol" && canShoot(300)) {
+            let spd = 8 + weaponLevel.pistol;
+            bullets.push({ x: cx + offset, y: cy, vx: vx * spd, vy: vy * spd, speed: spd, enemy: false, tracking: equipment.tracking, damage: 12 + weaponLevel.pistol * 2, size: 5, color: "#00FFFF" });
+        }
+        if(weapon === "shotgun" && canShoot(550)) {
+            let spread = 0.22;   
+            for(let i = -2; i <= 2; i++){
+                let angle = i * spread;
+                let rx = vx * Math.cos(angle) - vy * Math.sin(angle);
+                let ry = vx * Math.sin(angle) + vy * Math.cos(angle);
+                let spd = (6 + weaponLevel.shotgun) + (Math.random() * 2); 
+                bullets.push({ x: cx, y: cy, vx: rx * spd, vy: ry * spd, speed: spd, enemy: false, tracking: equipment.tracking, damage: 15 + weaponLevel.shotgun, isShotgun: true, size: 5, color: "#FFaa00" });
+            }
+        }
+        if(weapon === "machinegun" && canShoot(70)) {
+            let spd = 14 + weaponLevel.machinegun;
+            let jitter = (Math.random() - 0.5) * 0.15;
+            bullets.push({ x: cx + offset, y: cy, vx: (vx+jitter)*spd, vy: (vy+jitter)*spd, speed: spd, enemy: false, tracking: equipment.tracking, damage: 7 + weaponLevel.machinegun, size: 4, color: "#FFFF00" });
+        }
+        if(weapon === "laser" && canShoot(120)) { 
+            let spd = 18 + weaponLevel.laser;
+            bullets.push({ x: cx + offset, y: cy, vx: vx * spd, vy: vy * spd, speed: spd, enemy: false, tracking: equipment.tracking, damage: 10 + weaponLevel.laser * 2, isLaser: true, size: 4, color: "#FF00FF" });
+        }
+        if(weapon === "rocket" && canShoot(800)) {
+            let spd = 6 + weaponLevel.rocket * 0.5;
+            bullets.push({ x: cx, y: cy, vx: vx * spd, vy: vy * spd, speed: spd, enemy: false, tracking: equipment.tracking, damage: 40 + weaponLevel.rocket * 10, isRocket: true, size: 10, color: "#FF3333" });
+        }
+        if(weapon === "railgun" && canShoot(1500)) {
+            let spd = 22 + weaponLevel.railgun;
+            bullets.push({ x: cx, y: cy, vx: vx * spd, vy: vy * spd, speed: spd, enemy: false, tracking: false, damage: 150 + (weaponLevel.railgun * 30), isRailgun: true, size: 24, color: "#00FF88" });
+            spawnExplosion(cx, cy, "#00FF88", 15, 6);
+        }
+    }
+}
+
+function handleShopClick(e){
+    let mx = e.clientX - canvas.getBoundingClientRect().left;
+    let my = e.clientY - canvas.getBoundingClientRect().top;
+    if(mx > 150 && mx < 350){
+        if(my > 200 && my < 240 && money >= 5){ money -= 5; player.health = Math.min(player.health + 15, 100); }
+        let armorCost = 15 + shopUpgrades.extraArmor * 10;
+        if(my > 260 && my < 300 && money >= armorCost){ money -= armorCost; shopUpgrades.extraArmor++; }
+        let speedCost = 20 + shopUpgrades.extraSpeed * 15;
+        if(my > 320 && my < 360 && money >= speedCost){ money -= speedCost; shopUpgrades.extraSpeed += 1; }
+        if(my > 380 && my < 420 && !shopUpgrades.doubleBullet && money >= 30){ money -= 30; shopUpgrades.doubleBullet = true; }
+        if(my > 440 && my < 480 && !shopUpgrades.tracking && money >= 50){ money -= 50; shopUpgrades.tracking = true; } 
+    }
+    if(mx > 450 && mx < 650){
+        let pCost = 10 * weaponLevel.pistol, sCost = 20 * weaponLevel.shotgun, mCost = 30 * weaponLevel.machinegun;
+        let lCost = 35 * weaponLevel.laser, rCost = 40 * weaponLevel.rocket, raCost = 60 * weaponLevel.railgun;
+        if(my > 200 && my < 240 && money >= pCost){ money -= pCost; weaponLevel.pistol++; }
+        if(my > 260 && my < 300 && money >= sCost){ money -= sCost; weaponLevel.shotgun++; }
+        if(my > 320 && my < 360 && money >= mCost){ money -= mCost; weaponLevel.machinegun++; }
+        if(my > 380 && my < 420 && money >= lCost){ money -= lCost; weaponLevel.laser++; }
+        if(my > 440 && my < 480 && money >= rCost){ money -= rCost; weaponLevel.rocket++; }
+        if(my > 500 && my < 540 && money >= raCost){ money -= raCost; weaponLevel.railgun++; }
+    }
+}
+
+function drawShop(){
+    ctx.fillStyle = "rgba(10,10,15,0.92)"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "#00FFFF"; ctx.font = "26px Arial"; ctx.fillText("軍火補給整備中心 (按 B 鍵返回戰場)", 180, 120);
+    ctx.font = "16px Arial"; ctx.fillStyle = "#FFF"; ctx.fillText("【角色與核心增幅】", 150, 180);
+    let armorCost = 15 + shopUpgrades.extraArmor * 10, speedCost = 20 + shopUpgrades.extraSpeed * 15;
+    drawBtn(150, 200, `戰地醫療修復 +15 ($5)`);
+    drawBtn(150, 260, `防彈護甲層 +1 (${shopUpgrades.extraArmor}) ($${armorCost})`);
+    drawBtn(150, 320, `動力外骨骼鞋 (+${shopUpgrades.extraSpeed}) ($${speedCost})`);
+    drawBtn(150, 380, `解鎖：雙倍彈道晶片 (`+(shopUpgrades.doubleBullet?"已解鎖":"$30")+`)`);
+    drawBtn(150, 440, `解鎖：AI自動追尾晶片 (`+(shopUpgrades.tracking?"已解鎖":"$50")+`)`);
+    ctx.fillStyle = "#FFF"; ctx.fillText("【致命武器科技升級】", 450, 180);
+    drawBtn(450, 200, `手槍威力 Lv.${weaponLevel.pistol} ($${10*weaponLevel.pistol})`);
+    drawBtn(450, 260, `散彈密度 Lv.${weaponLevel.shotgun} ($${20*weaponLevel.shotgun})`);
+    drawBtn(450, 320, `機槍射速 Lv.${weaponLevel.machinegun} ($${30*weaponLevel.machinegun})`);
+    drawBtn(450, 380, `雷射聚焦 Lv.${weaponLevel.laser} ($${35*weaponLevel.laser})`);
+    drawBtn(450, 440, `火箭當量 Lv.${weaponLevel.rocket} ($${40*weaponLevel.rocket})`);
+    drawBtn(450, 500, `電磁軌道 Lv.${weaponLevel.railgun} ($${60*weaponLevel.railgun})`);
+    ctx.fillStyle = "#FFD700"; ctx.font = "24px Arial"; ctx.fillText("可用餘額: $" + money, 260, 680);
+}
+
+function drawBtn(x, y, text){ 
+    ctx.fillStyle = "#222530"; ctx.fillRect(x, y, 220, 38); ctx.strokeStyle = "#445577"; ctx.strokeRect(x, y, 220, 38); 
+    ctx.fillStyle = "#E0E0E0"; ctx.fillText(text, x + 12, y + 24); 
+}
+
+function equipItem(idx){
+    let item = inventory[idx]; if(!item || item.type === "heal") return;
+    let oldGear = gear[item.type]; gear[item.type] = item;
+    if(oldGear) inventory[idx] = oldGear; else inventory.splice(idx, 1);
+}
+
+function meltItem(idx) {
+    let item = inventory[idx]; if(!item || item.type === "heal") return; 
+    let reward = item.rarity === "legendary" ? 20 : item.rarity === "epic" ? 8 : item.rarity === "rare" ? 3 : 1;
+    scrap += reward; spawnExplosion(400, 500, "#00FF66", 15, 5); inventory.splice(idx, 1);
+}
+
+function craftItem() {
+    if(scrap < 30 || inventory.length >= MAX_INVENTORY) return;
+    scrap -= 30; let types = ["helmet", "armor", "boots", "chip"]; let t = types[Math.floor(Math.random() * types.length)];
+    let rarity = Math.random() < 0.25 ? "legendary" : "epic"; let stats = {}; let mult = rarity === "legendary" ? 5 : 3;
+    if(t === "armor" || t === "helmet") stats.armor = mult; if(t === "boots") stats.speed = mult; if(t === "chip") { stats.doubleBullet = true; stats.tracking = true; }
+    inventory.push({ type: t, rarity, stats }); spawnExplosion(400, 500, "#ff8000", 35, 7);
+}
+
+function applyStats(){
+    equipment.armor = shopUpgrades.extraArmor; equipment.speed = 5 + shopUpgrades.extraSpeed;
+    equipment.doubleBullet = shopUpgrades.doubleBullet; equipment.tracking = shopUpgrades.tracking;
+    for(let k in gear){
+        let g = gear[k]; if(!g) continue;
+        if(g.stats.armor) equipment.armor += g.stats.armor; if(g.stats.speed) equipment.speed += g.stats.speed;
+        if(g.stats.doubleBullet) equipment.doubleBullet = true; if(g.stats.tracking) equipment.tracking = true;
+    }
+}
+
+function getRarityColor(r) { return r==="legendary"?"#ff8000":r==="epic"?"#a335ee":r==="rare"?"#007fff":"#e0E0E0"; }
+
+function spawnEnemy(){ 
+    let r = Math.random(), type = "normal", h = 30 + score*2, spd = 1.5, w = 30;
+    if(r >= 0.4 && r < 0.65) { type = "fast"; spd = 3.2; h = 20+score; }
+    else if(r >= 0.65 && r < 0.85) { type = "tank"; spd = 0.8; h = 120+score*5; w = 45; }
+    else if(r >= 0.85) type = "shooter";
+    enemies.push({ x: Math.random()*760, y: 0, width: w, height: w, type, health: h, maxHealth: h, speed: spd, cooldown: 60 }); 
+}
+function spawnBoss(){ boss = { x: 350, y: 50, width: 80, height: 80, health: 600 + score*8, maxHealth: 600 + score*8 }; }
+
+function update(t){
+    if(!currentUser) return;
+    if(!t) t = 0;
+    
+    if(gameOver){
+        if(respawnCountdown > 0){
+            draw(); ctx.fillStyle = "rgba(0,0,0,0.7)"; ctx.fillRect(0,0,canvas.width,canvas.height);
+            ctx.fillStyle = "red"; ctx.font = "40px Arial"; ctx.fillText("戰死沙場！", 320, 450);
+            ctx.fillStyle = "white"; ctx.font = "30px Arial"; ctx.fillText("複製重建中: " + Math.ceil(respawnCountdown / 60), 260, 520);
+            respawnCountdown--; requestAnimationFrame(update);
+        } else { resetGame(); player.invincible = 120; requestAnimationFrame(update); }
+        return;
+    }
+
+    if(shopOpen) { drawShop(); requestAnimationFrame(update); return; }
+    if(t - lastEnemySpawn > 1000){ spawnEnemy(); lastEnemySpawn = t; }
+    if(score >= bossSpawnScore + 30 && !boss){ spawnBoss(); bossSpawnScore = score; }
+    
+    applyStats();
+
+    if(keys["KeyA"] || keys["ArrowLeft"]) player.x -= equipment.speed;
+    if(keys["KeyD"] || keys["ArrowRight"]) player.x += equipment.speed;
+    if(keys["KeyW"] || keys["ArrowUp"]) player.y -= equipment.speed;
+    if(keys["KeyS"] || keys["ArrowDown"]) player.y += equipment.speed;
+    player.x = Math.max(0, Math.min(canvas.width - player.width, player.x));
+    player.y = Math.max(0, Math.min(canvas.height - player.height, player.y));
+
+    if(shooting) shoot();
+
+    for (let i = particles.length - 1; i >= 0; i--) {
+        particles[i].x += particles[i].vx; particles[i].y += particles[i].vy; particles[i].life--;
+        if (particles[i].life <= 0) particles.splice(i, 1);
+    }
+
+    bullets.forEach(b => {
+        if(b.tracking && !b.enemy && !b.isRailgun){ 
+            let target = null, minDist = Infinity;
+            enemies.forEach(e => { let d=Math.sqrt((e.x-b.x)**2+(e.y-b.y)**2); if(d<minDist){minDist=d; target=e;} });
+            if(boss){ let d=Math.sqrt((boss.x-b.x)**2+(boss.y-b.y)**2); if(d<minDist){minDist=d; target=boss;} }
+            if(target){
+                let dx = (target.x + target.width/2) - b.x, dy = (target.y + target.height/2) - b.y, len = Math.sqrt(dx*dx+dy*dy)||1;
+                b.vx = (dx/len)*b.speed; b.vy = (dy/len)*b.speed;
+            }
+        }
+        b.x += b.vx; b.y += b.vy;
+    });
+    bullets = bullets.filter(b => b.x > -100 && b.x < canvas.width + 100 && b.y > -100 && b.y < canvas.height + 100);
+
+    enemies.forEach(e => {
+        let dx = player.x - e.x, dy = player.y - e.y, dist = Math.sqrt(dx*dx + dy*dy) || 1;
+        e.x += (dx / dist) * e.speed; e.y += (dy / dist) * e.speed;
+        if(e.type === "shooter"){
+            e.cooldown--;
+            if(e.cooldown <= 0){
+                bullets.push({ x: e.x + 15, y: e.y + 15, vx: (dx/dist)*5, vy: (dy/dist)*5, speed: 5, enemy: true, size: 5, color: "red", damage: 10 });
+                e.cooldown = 70;
+            }
+        }
+        if(e.x < player.x + player.width && e.x + e.width > player.x && e.y < player.y + player.height && e.y + e.height > player.y){
+            if(player.invincible === 0){ player.health -= Math.max(1, 12 - equipment.armor); player.invincible = 30; }
+        }
+    });
+
+    if(boss){
+        let dx = player.x - boss.x, dy = player.y - boss.y, dist = Math.sqrt(dx*dx + dy*dy) || 1;
+        boss.x += (dx / dist) * 1.1; boss.y += (dy / dist) * 1.1;
+        if(Math.random() < 0.05){
+            bullets.push({ x: boss.x + 40, y: boss.y + 40, vx: (dx/dist)*6, vy: (dy/dist)*6, speed: 6, enemy: true, size: 6, color: "red", damage: 15 });
+        }
+    }
+
+    for(let i = bullets.length - 1; i >= 0; i--){
+        let b = bullets[i]; if(!b) continue;
+        if(b.enemy){
+            if(b.x > player.x && b.x < player.x + player.width && b.y > player.y && b.y < player.y + player.height){
+                if(player.invincible === 0){ player.health -= Math.max(1, b.damage - equipment.armor); player.invincible = 30; }
+                bullets.splice(i, 1);
+            }
+            continue;
+        }
+        if(boss && b.x > boss.x && b.x < boss.x + boss.width && b.y > boss.y && b.y < boss.y + boss.height){
+            boss.health -= b.damage;
+            if(b.isRocket) {
+                spawnExplosion(b.x, b.y, "#FF5500", 30, 8);
+                enemies.forEach(e => { if(Math.sqrt((e.x-b.x)**2+(e.y-b.y)**2) < 120) e.health -= b.damage*0.8; });
+            }
+            if(boss.health <= 0){ score += 30; money += 20; 
+                let types = ["helmet", "armor", "boots", "chip", "heal"];
+                let t = types[Math.floor(Math.random() * types.length)]; 
+                drops.push({ x:boss.x+40, y:boss.y+40, width: 25, height: 25, item:(t==="heal"?{type:"heal"}:createItem(t)) });
+                boss = null; 
+            }
+            if(!b.isLaser && !b.isRailgun) { bullets.splice(i, 1); continue; }
+        }
+        for(let j = enemies.length - 1; j >= 0; j--){
+            let e = enemies[j];
+            if(b.x > e.x && b.x < e.x + e.width && b.y > e.y && b.y < e.y + e.height){
+                e.health -= b.damage;
+                if(b.isShotgun) { e.x += (b.vx / b.speed) * 12; e.y += (b.vy / b.speed) * 12; }
+                if(b.isRocket) {
+                    spawnExplosion(b.x, b.y, "#FF3300", 25, 7);
+                    enemies.forEach(o => { if(Math.sqrt((o.x-b.x)**2+(o.y-b.y)**2) < 120) o.health -= b.damage; });
+                }
+                if(e.health <= 0){ 
+                    spawnExplosion(e.x+15, e.y+15, "red", 8, 4); enemies.splice(j, 1); score++; killCount++; 
+                    if(killCount % 4 === 0) money += 3; 
+                    if(Math.random() < 0.25) {
+                        let types = ["helmet", "armor", "boots", "chip", "heal"];
+                        let t = types[Math.floor(Math.random() * types.length)];
+                        drops.push({ x:e.x, y:e.y, width:25, height:25, item:(t==="heal"?{type:"heal"}:createItem(t)) });
+                    }
+                }
+                if(!b.isLaser && !b.isRailgun) { bullets.splice(i, 1); break; }
+                if(b.isRocket) { bullets.splice(i, 1); break; } 
+            }
+        }
+    }
+
+    for(let i = drops.length - 1; i >= 0; i--){
+        let d = drops[i];
+        if(player.x < d.x + d.width && player.x + player.width > d.x && player.y < d.y + d.height && player.y + player.height > d.y){
+            if(d.item.type === "heal") { player.health = Math.min(player.maxHealth, player.health + 25); drops.splice(i, 1); } 
+            else if (inventory.length < MAX_INVENTORY) { inventory.push(d.item); drops.splice(i, 1); }
+        }
+    }
+
+    if(player.health <= 0){ gameOver = true; respawnCountdown = 180; }
+    if(player.invincible > 0) player.invincible--;
+    if(saveNoticeTimer > 0) saveNoticeTimer--;
+
+    draw();
+    requestAnimationFrame(update);
+}
+
+function createItem(type){ 
+    let r = Math.random(), rarity = r<0.5?"common":r<0.8?"rare":r<0.95?"epic":"legendary"; 
+    let mult = rarity === "legendary" ? 5 : rarity === "epic" ? 3 : rarity === "rare" ? 2 : 1;
+    let stats = {}; if(type === "armor" || type === "helmet") stats.armor = mult; if(type === "boots") stats.speed = mult; 
+    if(type === "chip") { stats.doubleBullet = true; stats.tracking = true; } 
+    return { type, rarity, stats }; 
+}
+
+function draw(){
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    ctx.fillStyle = "#0c0d12"; ctx.fillRect(0,0,canvas.width,canvas.height);
+
+    particles.forEach(p => { ctx.fillStyle = p.color; ctx.fillRect(p.x, p.y, p.size, p.size); });
+    drops.forEach(d => {
+        ctx.fillStyle = d.item.type === "heal" ? "#00FF22" : getRarityColor(d.item.rarity);
+        ctx.fillRect(d.x, d.y, d.width, d.height); ctx.strokeStyle = "white"; ctx.strokeRect(d.x, d.y, d.width, d.height);
+    });
+
+    if(player.invincible % 10 < 5) {
+        ctx.fillStyle = "#00FFFF"; ctx.fillRect(player.x, player.y, player.width, player.height);
+        ctx.strokeStyle = "white"; ctx.strokeRect(player.x, player.y, player.width, player.height);
+    }
+
+    bullets.forEach(b => { ctx.fillStyle = b.color || "white"; ctx.fillRect(b.x, b.y, b.size||5, b.size||5); });
+    enemies.forEach(e => {
+        ctx.fillStyle = e.type === "fast" ? "#FF8800" : e.type === "tank" ? "#9900FF" : "#FF3333"; ctx.fillRect(e.x, e.y, e.width, e.height);
+        ctx.fillStyle = "#333"; ctx.fillRect(e.x, e.y - 8, e.width, 5); ctx.fillStyle = "#00FF22"; ctx.fillRect(e.x, e.y - 8, e.width * (e.health / e.maxHealth), 5);
+    });
+
+    if(boss){
+        ctx.fillStyle = "#FF007F"; ctx.fillRect(boss.x, boss.y, boss.width, boss.height);
+        ctx.fillStyle = "#222"; ctx.fillRect(200, 15, 400, 20); ctx.fillStyle = "#FF0055"; ctx.fillRect(200, 15, 400 * (boss.health / boss.maxHealth), 20);
+    }
+
+    ctx.fillStyle = "#222"; ctx.fillRect(10, 20, 200, 16); ctx.fillStyle = "#00FF66"; ctx.fillRect(10, 20, 200 * (player.health / player.maxHealth), 16);
+    ctx.strokeStyle = "white"; ctx.strokeRect(10, 20, 200, 16);
+
+    ctx.fillStyle = "white"; ctx.font = "15px Arial";
+    ctx.fillText("戰術評分: " + score, 10, 60);
+    ctx.fillStyle = "#FFD700"; ctx.fillText("晶片資金: $" + money + " | 奈米合金: " + scrap, 10, 80);
+    ctx.fillStyle = "#FF00FF"; ctx.fillText("武裝配置: " + weapon.toUpperCase() + " [Lv." + weaponLevel[weapon] + "]", 10, 100);
+    ctx.fillStyle = "#00FFCC"; ctx.fillText("1-6: 武器 | B: 商店 | I: 背包 | K: 手動存檔", 10, 120);
+
+    // 頂部顯示當前玩家身分
+    ctx.fillStyle = "#00ffcc"; ctx.font = "bold 14px Arial";
+    ctx.fillText("當前在線特工: " + currentUser, 10, 145);
+
+    // ===== 按鈕組 =====
+    ctx.fillStyle = "#223344"; ctx.fillRect(470, 20, 100, 35); ctx.strokeStyle = "#5588FF"; ctx.strokeRect(470, 20, 100, 35);
+    ctx.fillStyle = "#AABBFF"; ctx.font = "bold 14px Arial"; ctx.fillText("登出帳號", 492, 42);
+
+    ctx.fillStyle = "#113322"; ctx.fillRect(580, 20, 100, 35); ctx.strokeStyle = "#33FF88"; ctx.strokeRect(580, 20, 100, 35);
+    ctx.fillStyle = "#88FFAA"; ctx.fillText("手動存檔", 602, 42);
+
+    ctx.fillStyle = "#441111"; ctx.fillRect(690, 20, 100, 35); ctx.strokeStyle = "#FF3333"; ctx.strokeRect(690, 20, 100, 35);
+    ctx.fillStyle = "#FF8888"; ctx.fillText("重製進度", 712, 42);
+
+    if(saveNoticeTimer > 0) {
+        ctx.fillStyle = "rgba(0, 255, 100, 0.85)"; ctx.fillRect(230, 20, 220, 35);
+        ctx.fillStyle = "#000000"; ctx.font = "bold 13px Arial"; ctx.fillText("✔ 進度已同步至專屬安全屋", 250, 42);
+    }
+
+    if(showUI){
+        ctx.fillStyle = "rgba(12,15,25,0.96)"; ctx.fillRect(120, 150, 560, 600); ctx.strokeStyle = "#00FFCC"; ctx.strokeRect(120, 150, 560, 600);
+        ctx.fillStyle = "#00FFFF"; ctx.font = "22px Arial"; ctx.fillText("【外骨骼核心裝備面板】", 270, 195);
+        let y = 240;
+        for(let k in gear){
+            let isEquipped = gear[k];
+            ctx.fillStyle = isEquipped ? getRarityColor(isEquipped.rarity) : "#666";
+            ctx.fillText(`${k.toUpperCase()} ⚠️ : ${isEquipped ? `[${isEquipped.rarity.toUpperCase()}] 護盾模組` : "[空槽]"}`, 200, y); y += 35;
+        }
+        ctx.fillStyle = "#FFCC00"; ctx.font = "18px Arial"; ctx.fillText(`【戰術背包物資欄 (MAX: ${MAX_INVENTORY})】`, 200, y + 45); y += 75; 
+        if(inventory.length === 0) { ctx.fillStyle = "#555"; ctx.fillText("背包空空如也", 200, y); }
+        inventory.forEach((item, idx) => {
+            ctx.fillStyle = getRarityColor(item.rarity); ctx.fillText(`${idx + 1}. ${item.type.toUpperCase()} [${item.rarity.toUpperCase()}]`, 180, y);
+            ctx.fillStyle = "#AEEAAA"; ctx.font = "12px Arial"; ctx.fillText(`(數字鍵裝備 / Shift+數字鍵熔煉)`, 460, y); y += 30;
+        });
+        y = 630; ctx.strokeStyle = "#445588"; ctx.strokeRect(150, y, 500, 90); ctx.fillStyle = "rgba(20,30,50,0.6)"; ctx.fillRect(150, y, 500, 90);
+        ctx.fillStyle = "#00FF66"; ctx.font = "16px Arial"; ctx.fillText("【外骨骼微型黑科技鍛造爐】", 170, y + 30);
+        ctx.fillStyle = "#FFF"; ctx.font = "14px Arial"; ctx.fillText(`當前合金: ${scrap} / 30 個 (湊滿30個按 R 打造隨機高階神裝)`, 170, y + 55);
+    }
+}
+
+function resetGame(){ player.health = 100; bullets = []; enemies = []; boss = null; drops = []; particles = []; score = 0; killCount = 0; bossSpawnScore = 0; gameOver = false; }
+</script>
+</body>
+</html>
